@@ -38,15 +38,17 @@ Cron runs `schwab_cron_driver.py` every weekday at :35 past each hour from 6:35 
 | Job | When | What |
 |---|---|---|
 | Token check | every run | Emails a warning when the Schwab refresh token is within `warn_token_days` (2) of expiring |
-| Positions pull | Tue, Fri (`positions_sync_days`) | Writes `All-Accounts-Positions-<timestamp>.csv` into financial_data/input for all 6 accounts, then deletes older ones, keeping the newest `positions_keep_files` (2: the new file plus the last known good one). If any account comes back empty, no file is written and nothing is deleted. Once per day; retried next hour if it fails. Runs even if the market is closed |
-| Cash sweep | Tue, Fri (`sweep_days`), market open | Buys `floor(cash / price)` shares of SGOV in Guoqing_Invest and Min_Invest. Skipped from the last day of Dec/Mar/Jun/Sep through day 7 (`sweep_blackout_end_day`) of Jan/Apr/Jul/Oct |
-| Quarterly sell | Jan/Apr/Jul/Oct, trading days 1st-4th (`liquidate_last_day`), market open | Sells all SGOV in the two sweep accounts so cash is ready for the Fidelity transfer on the 5th. Retried every run until FILLED |
+| Positions pull | Tue, Fri (`positions_sync_days`) | Writes `All-Accounts-Positions-<timestamp>.csv` into financial_data/input for all 5 accounts, then deletes older ones, keeping the newest `positions_keep_files` (2: the new file plus the last known good one). If any account comes back empty, no file is written and nothing is deleted. Once per day; retried next hour if it fails. Runs even if the market is closed |
+| Cash sweep | Tue, Fri (`sweep_days`), market open | Buys `floor(cash / price)` shares of SGOV in each `sweep_target` account with `TradingEnabled=true` (none at the moment, see below). Skipped from the last day of Dec/Mar/Jun/Sep through day 7 (`sweep_blackout_end_day`) of Jan/Apr/Jul/Oct |
+| Quarterly sell | Jan/Apr/Jul/Oct, trading days 1st-4th (`liquidate_last_day`), market open | Sells all SGOV in those same accounts so cash is ready for the Fidelity transfer on the 5th. Retried every run until FILLED |
+
+**Trading is currently off**: `TradingEnabled` is `false` for every account in `schwab_accounts.csv`, so the sweep and quarterly sell place no orders, while the positions pull and token check still run. To turn trading back on, set `TradingEnabled=true` for `Min_and_Guoqing_Joint`.
 
 Trading is skipped on NYSE holidays and outside market hours. Any crash, failed connection or order that isn't FILLED sends one "Schwab automation: action needed" email per day to `alert_email_to`.
 
 ## Where things live
-- Settings: `financial_data/config/schwab_automation_config.json` (missing keys use the defaults in `schwab_client.py`). `dry_run: true` logs orders without placing them; `automation_enabled: false` turns trading off
-- Accounts: `financial_data/config/schwab_accounts.csv` (`sweep_target` accounts trade, `sync_only` accounts are only read)
+- Settings: `financial_data/config/schwab_automation_config.json` (missing keys use the defaults in `schwab_client.py`). `dry_run: true` logs orders without placing them; `automation_enabled: false` turns off everything except the token check, including the positions pull (to stop only trading, set `TradingEnabled=false` in `schwab_accounts.csv` instead)
+- Accounts: `financial_data/config/schwab_accounts.csv` (`sweep_target` accounts trade only when `TradingEnabled` is `true`; `sync_only` accounts are only read)
 - What happened last: `financial_data/config/schwab_automation_state.json`, the cron log `financial_data/output/schwab_cron.log`, and the dashboard Schwab Automation tab
 - Secrets (git-ignored): `schwab_credentials.json`, `schwab_token.json`, `schwab_notify.json`
 
@@ -55,7 +57,7 @@ Schwab refresh tokens expire after 7 days. When the warning email arrives:
 ```bash
 .venv/bin/python schwab_auth_init.py
 ```
-Log in, tick all 6 accounts, then paste the full `https://127.0.0.1/...` URL quickly (the code expires in about 30 seconds).
+Log in, tick all 5 accounts, then paste the full `https://127.0.0.1/...` URL quickly (the code expires in about 30 seconds).
 
 ## Install / change the cron schedule
 ```bash
