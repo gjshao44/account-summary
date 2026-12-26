@@ -3,6 +3,7 @@ import glob
 import os
 from datetime import datetime
 import io
+import re
 
 from financial_paths import (
     INPUT_DIR, CONFIG_DIR, OUTPUT_DIR,
@@ -159,6 +160,47 @@ def estimate_fidelity_income(schwab_df, fidelity_df):
             
     return fidelity_df
 
+INCOME_FILE_RE = re.compile(r'^XXXX.*_InvestmentIncome_.*-.*\.csv$', re.IGNORECASE)
+
+
+def find_income_files(directory):
+    """Schwab income exports, matched case-insensitively (.CSV or .csv)."""
+    return [os.path.join(directory, f) for f in os.listdir(directory) if INCOME_FILE_RE.match(f)]
+
+
+def load_income_by_account(income_files):
+    """Builds one income table from every income export, taking each account's
+    rows from the NEWEST file that contains that account.
+
+    Schwab's income export leaves out accounts it has no estimate for yet (e.g. a
+    newly opened account), so the newest file alone can be missing an account.
+    An older file (or one built by hand) can then fill that account in.
+    """
+    used = []
+    seen_accounts = set()
+    for path in sorted(income_files, key=os.path.getmtime, reverse=True):
+        try:
+            df = pd.read_csv(path, skiprows=1, index_col=False)
+        except Exception as e:
+            print(f"Note: could not read income file {os.path.basename(path)}: {e}")
+            continue
+        if 'Account Number' not in df.columns or 'Account Name' not in df.columns:
+            continue
+        df['Account Number'] = df['Account Number'].astype(str).str.strip()
+        df = df[~df['Account Number'].isin(seen_accounts)]
+        if df.empty:
+            continue
+        new_accounts = sorted(df['Account Number'].unique())
+        seen_accounts.update(new_accounts)
+        used.append(df)
+        names = sorted(df['Account Name'].astype(str).str.strip().unique())
+        print(f"Income from {os.path.basename(path)}: {', '.join(names)}")
+
+    if not used:
+        return pd.DataFrame(columns=['Symbol', 'Account Name', 'Transaction Amount'])
+    return pd.concat(used, ignore_index=True)
+
+
 def clean_currency(value):
     if isinstance(value, str):
         value = value.strip()
@@ -187,7 +229,7 @@ def run_portfolio_workflow():
 
     # 1. Locate the latest files
     schwab_files = glob.glob(os.path.join(INPUT_DIR, 'All-Accounts-Positions-*-*-*.csv'))
-    income_files = glob.glob(os.path.join(INPUT_DIR, 'XXXX*_InvestmentIncome_*-*.CSV'))
+    income_files = find_income_files(INPUT_DIR)
     fidelity_files = glob.glob(os.path.join(INPUT_DIR, 'Portfolio_Positions*'))
     mapping_file = ASSET_ALLOCATION_MAPPING_PATH
     
@@ -196,7 +238,6 @@ def run_portfolio_workflow():
         return
         
     latest_schwab = max(schwab_files, key=os.path.getmtime)
-    latest_income = max(income_files, key=os.path.getmtime)
     
     # 2. Process Schwab Positions
     schwab_pos = parse_schwab_multi_account_csv(latest_schwab)
@@ -229,7 +270,7 @@ def run_portfolio_workflow():
         fidelity_pos['CostBasis'] = fidelity_pos['CostBasis'].apply(clean_currency)
 
     # 4. Process Income (Schwab Only)
-    income_df = pd.read_csv(latest_income, skiprows=1)
+    income_df = load_income_by_account(income_files)
     income_df['Symbol'] = income_df['Symbol'].replace(['NO NUMBER', 'NO NUMB'], 'CASH')
     
     income_df['Transaction Amount'] = pd.to_numeric(

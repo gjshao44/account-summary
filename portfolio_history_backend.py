@@ -12,6 +12,15 @@ Two modes:
      per-account), so those cells stay blank for individual accounts in the
      historical years - only the group/grand total rows are populated back to 1996.
 
+  3. Merge accounts (when several accounts are combined into one, e.g. two
+     individual accounts moved into a joint account):
+       python portfolio_history_backend.py --merge NEW_ACCOUNT OLD_ACCOUNT [OLD_ACCOUNT ...]
+     Rewrites financial_data/input/Portfolio_History.xlsx in place (after saving a
+     timestamped copy in financial_data/backup/): the OLD rows are replaced by a
+     single NEW row whose every year is the sum of the OLD rows, so history and
+     this year's Gain/Return carry on through the change. Update
+     account_mapping.csv to the NEW name first, then run the regular run.
+
   2. Regular run (each time you want to refresh the current year):
        python portfolio_history_backend.py
      Reads financial_data/input/Portfolio_History.xlsx (the seeded/working copy),
@@ -36,6 +45,7 @@ Directory layout:
 import glob
 import os
 import re
+import shutil
 import sys
 from datetime import datetime
 
@@ -70,8 +80,10 @@ PERCENT_FMT = '0.00%'
 # Accounts with no current-day equivalent keep a "(legacy)" name - they get
 # historical Ending Value only and are never touched by the regular run.
 LEGACY_ACCOUNT_COLUMN_MAP = {
-    'Vanguard Guoqing': 'Guoqing_Invest',
-    'Vanguard Min': 'Min_Invest',
+    # Both individual accounts were combined into the joint account in Dec 2026;
+    # --seed sums them into the one row.
+    'Vanguard Guoqing': 'Min_and_Guoqing_Joint',
+    'Vanguard Min': 'Min_and_Guoqing_Joint',
     'JPMorgan Pension': 'JPMC Pension',
     'IRA (SSI, CA, Lucent 401k added on 2008, MathWorks 2025)': 'Guoqing_IRA',
     'Roth IRA': 'Guoqing_Roth',
@@ -294,7 +306,9 @@ def seed_from_legacy_workbook():
         for i, year in enumerate(years):
             val = legacy_ws.cell(row=year_rows[year], column=col).value
             if val is not None:
-                set_cell(ws_end, row, 2 + i, float(val), DOLLAR_FMT)
+                # Several legacy columns can map to one account (merged accounts): add up.
+                existing = cell_number(ws_end, row, 2 + i) or 0.0
+                set_cell(ws_end, row, 2 + i, existing + float(val), DOLLAR_FMT)
 
     # Group/grand total rows, all 4 metrics, imported directly for every year.
     total_rows = {
@@ -324,6 +338,87 @@ def seed_from_legacy_workbook():
     print(f"Seeded {PORTFOLIO_HISTORY_INPUT_PATH} with {len(years)} years "
           f"({years[0]}-{years[-1]}) from {LEGACY_WORKBOOK_PATH}.")
     print(f"Accounts tracked: {len(nr_accounts)} non-retirement, {len(r_accounts)} retirement.")
+
+
+# ---------------------------------------------------------------------------
+# Mode 3: merge several account rows into one (account consolidation)
+# ---------------------------------------------------------------------------
+
+def merge_accounts_in_history(new_account, old_accounts):
+    if not os.path.exists(PORTFOLIO_HISTORY_INPUT_PATH):
+        print(f"Error: {PORTFOLIO_HISTORY_INPUT_PATH} not found.")
+        sys.exit(1)
+
+    wb = load_workbook(PORTFOLIO_HISTORY_INPUT_PATH)
+    sheets = {name: wb[name] for name in SHEET_NAMES}
+    ws_end = sheets['EndingValue']
+
+    if find_row(ws_end, new_account) is not None:
+        print(f"Error: '{new_account}' already has a row in {PORTFOLIO_HISTORY_INPUT_PATH}; nothing to do.")
+        sys.exit(1)
+    missing = [a for a in old_accounts if find_row(ws_end, a) is None]
+    if missing:
+        print(f"Error: no row for {missing} in {PORTFOLIO_HISTORY_INPUT_PATH}.")
+        sys.exit(1)
+
+    mapped = set(load_account_mapping()['CanonicalAccount'])
+    if new_account not in mapped:
+        print(f"WARNING: '{new_account}' is not in {ACCOUNT_MAPPING_PATH} yet - "
+              f"the regular run won't update it until you add it.")
+    still_mapped = [a for a in old_accounts if a in mapped]
+    if still_mapped:
+        print(f"WARNING: {still_mapped} are still in {ACCOUNT_MAPPING_PATH}; "
+              f"remove them or the regular run will warn about missing rows.")
+
+    year_cols = [c for c in range(2, ws_end.max_column + 1)
+                 if str(ws_end.cell(row=1, column=c).value or '').strip().isdigit()]
+
+    def summed(ws, rows, col):
+        vals = [cell_number(ws, r, col) for r in rows]
+        vals = [v for v in vals if v is not None]
+        return sum(vals) if vals else None
+
+    # Compute every merged value from the untouched sheets before editing any.
+    merged = {name: {} for name in SHEET_NAMES}
+    for name in ('EndingValue', 'CashFlow', 'Gain'):
+        ws = sheets[name]
+        rows = [find_row(ws, a) for a in old_accounts]
+        for col in year_cols:
+            merged[name][col] = summed(ws, rows, col)
+    for col in year_cols:
+        gain = merged['Gain'][col]
+        beginning = merged['EndingValue'].get(col - 1)
+        cashflow = merged['CashFlow'][col] or 0.0
+        ret = None
+        if gain is not None and beginning is not None and abs(beginning + cashflow / 2.0) > 1e-9:
+            ret = gain / (beginning + cashflow / 2.0)
+        merged['Return'][col] = ret
+
+    os.makedirs(os.path.join(FIN_BASE_DIR, 'backup'), exist_ok=True)
+    backup_path = os.path.join(
+        FIN_BASE_DIR, 'backup',
+        f"Portfolio_History_before_merge_{datetime.now().strftime('%Y%m%d-%H%M%S')}.xlsx")
+    shutil.copy2(PORTFOLIO_HISTORY_INPUT_PATH, backup_path)
+
+    fmt = {'EndingValue': DOLLAR_FMT, 'CashFlow': DOLLAR_FMT, 'Gain': DOLLAR_FMT, 'Return': PERCENT_FMT}
+    for name, ws in sheets.items():
+        rows = sorted(find_row(ws, a) for a in old_accounts)
+        keep = rows[0]  # reuse the first old row so the new account sits where they did
+        ws.cell(row=keep, column=1, value=new_account)
+        for col in year_cols:
+            cell = ws.cell(row=keep, column=col)
+            value = merged[name][col]
+            if value is None:
+                cell.value = None
+            else:
+                set_cell(ws, keep, col, value, fmt[name])
+        for r in reversed(rows[1:]):
+            ws.delete_rows(r)
+
+    wb.save(PORTFOLIO_HISTORY_INPUT_PATH)
+    print(f"Backed up the old workbook to {backup_path}")
+    print(f"Merged {', '.join(old_accounts)} into '{new_account}' in {PORTFOLIO_HISTORY_INPUT_PATH}.")
+    print("Now run the regular update (python portfolio_history_backend.py) to refresh this year.")
 
 
 # ---------------------------------------------------------------------------
@@ -590,5 +685,11 @@ def run_portfolio_history_workflow():
 if __name__ == '__main__':
     if '--seed' in sys.argv:
         seed_from_legacy_workbook()
+    elif '--merge' in sys.argv:
+        args = sys.argv[sys.argv.index('--merge') + 1:]
+        if len(args) < 2:
+            print("Usage: python portfolio_history_backend.py --merge NEW_ACCOUNT OLD_ACCOUNT [OLD_ACCOUNT ...]")
+            sys.exit(1)
+        merge_accounts_in_history(args[0], args[1:])
     else:
         run_portfolio_history_workflow()
