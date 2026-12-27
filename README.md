@@ -31,6 +31,24 @@ go to http://localhost:8501 on your browser, the data is loaded automatically if
 ## Further Analysis
 One can also look at the account_summary csv file and *transaction_processed.csv/Yearly_budget.xlsx in the output directory and conduct other excel related activities as needed, such as reading detailed positions, generate pivot table or graphics
 
+# Command-line reference
+Each script also has notes at the top of its file. This section is the summary; the dashboard buttons run the same scripts.
+
+| Command | What it does |
+|---|---|
+| `.venv/bin/python portfolio_backend.py` | Builds `output/Master_Account_Summary_<date>.csv` from the newest positions files. Income for each account comes from the newest `XXXX*_InvestmentIncome_*` file that includes that account, so an account missing from Schwab's latest export (e.g. a new account) is filled from an older or hand-built file. The run prints which file each account's income came from |
+| `.venv/bin/python expense_budget_backend.py` | Builds `output/<year>_transactions_processed.xlsx` and an updated `output/Yearly_budget.xlsx` from the Empower transactions file |
+| `.venv/bin/python portfolio_history_backend.py` | Regular run: writes this year's column (Ending Value, Cash Flow, Gain, Return) to `output/Portfolio_History.xlsx`, starting from `input/Portfolio_History.xlsx`. Prior years are never changed. Review it, then copy it over the input copy |
+| `.venv/bin/python portfolio_history_backend.py --merge NEW OLD1 OLD2 ...` | When accounts are combined: replaces the OLD rows in `input/Portfolio_History.xlsx` with one NEW row holding their sums for every year (backup saved in `financial_data/backup/`). Update `account_mapping.csv` to the NEW name first, then do a regular run. Used in Dec 2026: `--merge Min_and_Guoqing_Joint Guoqing_Invest Min_Invest` |
+| `.venv/bin/python portfolio_history_backend.py --seed` | One time only: rebuilds `input/Portfolio_History.xlsx` from `input/summary_investment_eoy.xlsx` (1996-2025). **Overwrites the working copy**, losing the current year's column and any manual cash flow entries |
+| `.venv/bin/python schwab_auth_init.py` | Weekly Schwab re-authorization (see below) |
+| `.venv/bin/python schwab_account_discovery.py` | Read only: lists the Schwab accounts linked to the API app with their hash values, for filling in `schwab_accounts.csv` when an account is added |
+| `.venv/bin/python schwab_cron_driver.py` | What cron runs (see below); safe to run by hand, it acts at most once per day |
+
+Cash flow in Portfolio History: accounts with `CashFlowSource=Auto` in `account_mapping.csv` get it from Empower transactions (categories in `cashflow_categories.csv`; Fidelity core sweeps and ACAT transfers are excluded). `Manual` accounts are never overwritten: type the year's cash flow into the CashFlow sheet of `input/Portfolio_History.xlsx`.
+
+The `stock-calc-*.py` scripts are standalone price/return explorations using Yahoo Finance and are not part of the pipeline.
+
 # Schwab automation
 Cron runs `schwab_cron_driver.py` every weekday at :35 past each hour from 6:35 to 12:35 Pacific (`financial_data/config/schwab.cron`). Hourly runs mean a laptop that is asleep for part of the morning still gets a run; every job below is guarded so it only acts once per day. Cron only runs while the laptop and WSL are awake; missed runs are not caught up.
 

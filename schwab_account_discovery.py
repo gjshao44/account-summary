@@ -4,8 +4,8 @@ app, showing the masked account number next to the opaque hashValue the API
 requires for all balance/position/order calls.
 
 This script NEVER writes financial_data/config/schwab_accounts.csv itself --
-you must manually transcribe the hashValue for ...568 and ...985 (and any
-other accounts you want synced/traded) into that file yourself. This is a
+you must manually transcribe the hashValue for each account you want
+synced/traded into that file yourself. This is a
 deliberate checkpoint: nothing should be marked TradingEnabled=true without
 you personally confirming which hash maps to which real account.
 

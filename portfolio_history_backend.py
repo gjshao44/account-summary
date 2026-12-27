@@ -1,7 +1,7 @@
 """
 Multi-year portfolio history (per-account Ending Value / Cash Flow / Gain / Return).
 
-Two modes:
+Three modes (summarized in README.md, "Command-line reference"):
   1. One-time seed (run once):
        python portfolio_history_backend.py --seed
      Imports financial_data/input/summary_investment_eoy.xlsx (the hand-maintained
@@ -11,15 +11,6 @@ Two modes:
      Non-Retirement/Retirement group level in that sheet (it was never tracked
      per-account), so those cells stay blank for individual accounts in the
      historical years - only the group/grand total rows are populated back to 1996.
-
-  3. Merge accounts (when several accounts are combined into one, e.g. two
-     individual accounts moved into a joint account):
-       python portfolio_history_backend.py --merge NEW_ACCOUNT OLD_ACCOUNT [OLD_ACCOUNT ...]
-     Rewrites financial_data/input/Portfolio_History.xlsx in place (after saving a
-     timestamped copy in financial_data/backup/): the OLD rows are replaced by a
-     single NEW row whose every year is the sum of the OLD rows, so history and
-     this year's Gain/Return carry on through the change. Update
-     account_mapping.csv to the NEW name first, then run the regular run.
 
   2. Regular run (each time you want to refresh the current year):
        python portfolio_history_backend.py
@@ -32,6 +23,15 @@ Two modes:
      so any manual corrections already folded into the input copy are safe -
      review the output copy, then replace your working Portfolio_History.xlsx with
      it once you're happy, same workflow as Yearly_budget.xlsx.
+
+  3. Merge accounts (when several accounts are combined into one, e.g. two
+     individual accounts moved into a joint account):
+       python portfolio_history_backend.py --merge NEW_ACCOUNT OLD_ACCOUNT [OLD_ACCOUNT ...]
+     Rewrites financial_data/input/Portfolio_History.xlsx in place (after saving a
+     timestamped copy in financial_data/backup/): the OLD rows are replaced by a
+     single NEW row whose every year is the sum of the OLD rows, so history and
+     this year's Gain/Return carry on through the change. Update
+     account_mapping.csv to the NEW name first, then run the regular run.
 
 Directory layout:
     financial_data/
