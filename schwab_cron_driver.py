@@ -26,13 +26,19 @@ from schwab_sync_backend import run_schwab_api_sync
 
 
 def _order_problems(job, run_result):
-    """Live orders that didn't fill (rejected, canceled, still working...)."""
+    """Live orders that didn't fill (rejected, canceled, still working...), and
+    quarterly sells that couldn't reach the account's CashTarget."""
     problems = []
     for account, r in (run_result.get('results') or {}).items():
         if r.get('status') == 'LIVE' and r.get('order_status') != 'FILLED':
             problems.append(
                 f"{job} {account}: {r['instruction']} {r['quantity']} {r['symbol']} -> "
                 f"{r.get('order_status')} (order {r.get('order_id')}) {r.get('status_description', '')}"
+            )
+        if r.get('shortfall'):
+            problems.append(
+                f"{job} {account}: cash target ${r['cash_target']:,.0f} not reached -- only "
+                f"{r['held_shares']} shares to sell, about ${r['shortfall']:,.0f} short"
             )
     return problems
 

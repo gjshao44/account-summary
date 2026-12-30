@@ -1,6 +1,8 @@
 """
 Phase 2/3: twice-weekly (Tue/Fri by default, configurable) cash sweep into
-the sweep ETF (sweep_symbol, SGOV by default) for the accounts marked Role=sweep_target in schwab_accounts.csv.
+the sweep ETF (sweep_symbol, SGOV by default) for the accounts marked
+Role=sweep_target (and TradingEnabled=true) in schwab_accounts.csv.
+Role=liquidate_only accounts (e.g. IRAs) are never swept, only sold quarterly.
 
 "Sweep to $0, no buffer" (the user's explicit choice) is implemented as
 shares = floor(cash_balance / live_price) -- ETFs trade as whole shares

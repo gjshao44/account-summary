@@ -156,15 +156,37 @@ def get_account_hash_map():
     return mapping
 
 
-def get_sweep_target_accounts():
-    """Rows from schwab_accounts.csv where Role == 'sweep_target' and
-    TradingEnabled is truthy -- the accounts eligible for the cash sweep /
-    quarterly liquidation."""
+def _trading_accounts(roles):
     mapping = get_account_hash_map()
     return {
         name: row for name, row in mapping.items()
-        if row.get('Role') == 'sweep_target' and row.get('TradingEnabled', '').strip().lower() == 'true'
+        if (row.get('Role') or '').strip() in roles
+        and (row.get('TradingEnabled') or '').strip().lower() == 'true'
     }
+
+
+def get_sweep_target_accounts():
+    """Accounts the cash sweep buys in: Role == 'sweep_target' and
+    TradingEnabled is true."""
+    return _trading_accounts({'sweep_target'})
+
+
+def get_liquidation_accounts():
+    """Accounts the quarterly sell acts on: Role 'sweep_target' (sweep and
+    sell) or 'liquidate_only' (sell only, e.g. an IRA), with TradingEnabled true."""
+    return _trading_accounts({'sweep_target', 'liquidate_only'})
+
+
+def get_cash_target(row):
+    """The account's CashTarget column as a float, or None when blank
+    (None means the quarterly sell sells the whole position)."""
+    raw = (row.get('CashTarget') or '').strip().replace('$', '').replace(',', '')
+    if not raw:
+        return None
+    value = float(raw)
+    if value < 0:
+        raise ValueError(f"CashTarget must not be negative, got {raw!r}")
+    return value
 
 
 def get_account_data(client, account_hash):

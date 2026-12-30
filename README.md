@@ -57,8 +57,8 @@ Cron runs `schwab_cron_driver.py` every weekday at :35 past each hour from 6:35 
 |---|---|---|
 | Token check | every run | Emails a warning when the Schwab refresh token is within `warn_token_days` (2) of expiring |
 | Positions pull | Tue, Fri (`positions_sync_days`) | Writes `All-Accounts-Positions-<timestamp>.csv` into financial_data/input for all 5 accounts, then deletes older ones, keeping the newest `positions_keep_files` (2: the new file plus the last known good one). If any account comes back empty, no file is written and nothing is deleted. Once per day; retried next hour if it fails. Runs even if the market is closed |
-| Cash sweep | Tue, Fri (`sweep_days`), market open | Buys `floor(cash / price)` shares of SGOV in each `sweep_target` account with `TradingEnabled=true` (none at the moment, see below). Skipped from the last day of Dec/Mar/Jun/Sep through day 7 (`sweep_blackout_end_day`) of Jan/Apr/Jul/Oct |
-| Quarterly sell | Jan/Apr/Jul/Oct, trading days 1st-4th (`liquidate_last_day`), market open | Sells all SGOV in those same accounts so cash is ready for the Fidelity transfer on the 5th. Retried every run until FILLED |
+| Cash sweep | Tue, Fri (`sweep_days`), market open | Buys `floor(cash / price)` shares of SGOV (or `sweep_symbol`) in each `sweep_target` account with `TradingEnabled=true` (none at the moment, see below). Skipped from the last day of Dec/Mar/Jun/Sep through day 7 (`sweep_blackout_end_day`) of Jan/Apr/Jul/Oct |
+| Quarterly sell | Jan/Apr/Jul/Oct, trading days 1st-4th (`liquidate_last_day`), market open | Sells SGOV (or `sweep_symbol`) in each `sweep_target` or `liquidate_only` account with `TradingEnabled=true`, so cash is ready for the Fidelity transfer on the 6th. With `CashTarget` blank it sells everything; with a dollar amount it sells just enough (whole shares, rounded up) for the account's cash to reach that amount, counting cash already there. If there isn't enough SGOV to reach it, it sells all of it and emails how much it fell short. Retried every run until FILLED |
 
 **Trading is currently off**: `TradingEnabled` is `false` for every account in `schwab_accounts.csv`, so the sweep and quarterly sell place no orders, while the positions pull and token check still run. To turn trading back on, set `TradingEnabled=true` for `Min_and_Guoqing_Joint`.
 
@@ -66,7 +66,13 @@ Trading is skipped on NYSE holidays and outside market hours. Any crash, failed 
 
 ## Where things live
 - Settings: `financial_data/config/schwab_automation_config.json` (missing keys use the defaults in `schwab_client.py`). `dry_run: true` logs orders without placing them; `automation_enabled: false` turns off everything except the token check, including the positions pull (to stop only trading, set `TradingEnabled=false` in `schwab_accounts.csv` instead)
-- Accounts: `financial_data/config/schwab_accounts.csv` (`sweep_target` accounts trade only when `TradingEnabled` is `true`; `sync_only` accounts are only read)
+- Accounts: `financial_data/config/schwab_accounts.csv`. `Role` is one of:
+  - `sweep_target`: swept and sold quarterly
+  - `liquidate_only`: sold quarterly, never swept (e.g. an IRA you take a quarterly withdrawal from)
+  - `sync_only`: only read
+
+  Nothing trades unless `TradingEnabled` is `true`. `CashTarget` (optional, dollars, e.g. `16000`) sets how much cash the quarterly sell raises; blank means sell all
+- Don't set `sweep_symbol` to PMMF: Schwab blocks buying it, even by hand (rejected 2026-10-27: "Opening transactions are now restricted for this security")
 - What happened last: `financial_data/config/schwab_automation_state.json`, the cron log `financial_data/output/schwab_cron.log`, and the dashboard Schwab Automation tab
 - Secrets (git-ignored): `schwab_credentials.json`, `schwab_token.json`, `schwab_notify.json`
 
