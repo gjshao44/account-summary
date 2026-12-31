@@ -240,6 +240,7 @@ def run_portfolio_workflow():
     latest_schwab = max(schwab_files, key=os.path.getmtime)
     
     # 2. Process Schwab Positions
+    print(f"Schwab positions: {os.path.basename(latest_schwab)}")
     schwab_pos = parse_schwab_multi_account_csv(latest_schwab)
     schwab_pos = schwab_pos[schwab_pos['Symbol'] != 'Positions Total']
 
@@ -252,6 +253,7 @@ def run_portfolio_workflow():
     fidelity_pos = pd.DataFrame()
     if fidelity_files:
         latest_fidelity = max(fidelity_files, key=os.path.getmtime)
+        print(f"Fidelity positions: {os.path.basename(latest_fidelity)}")
         fidelity_pos = parse_fidelity_positions_csv(latest_fidelity)
     else:
         print("Note: No Fidelity file found matching 'Portfolio_Positions*'. Skipping Fidelity.")
@@ -367,6 +369,15 @@ def run_portfolio_workflow():
     master_summary_path = os.path.join(OUTPUT_DIR, f'Master_Account_Summary_{timestamp}.csv')
     
     master_df.to_csv(master_summary_path, index=False)
-    print(f"Workflow complete. File generated: {master_summary_path}")    
+    print(f"Workflow complete. File generated: {master_summary_path}")
+
+    # Per-account totals, so an account that dropped out (e.g. a Fidelity file
+    # that couldn't be read) is obvious in the run output.
+    by_account = master_df.groupby('AccountName')[['MarketValue', 'AnnualIncome']].sum()
+    print(f"Accounts ({len(by_account)}):")
+    for name, row in by_account.iterrows():
+        print(f"    {name:<24} ${row['MarketValue']:>14,.0f}   income ${row['AnnualIncome']:>10,.0f}")
+    print(f"    {'TOTAL':<24} ${by_account['MarketValue'].sum():>14,.0f}   "
+          f"income ${by_account['AnnualIncome'].sum():>10,.0f}")    
 if __name__ == "__main__":
     run_portfolio_workflow()

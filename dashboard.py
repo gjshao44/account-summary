@@ -92,85 +92,62 @@ def fraction_percent_col(label=None):
     return st.column_config.NumberColumn(label, format="percent")
 
 
-def trigger_portfolio_pipeline():
-    """Runs the investment pipeline backend in an isolated subprocess, capturing segmentation faults cleanly."""
+PIPELINE_RUN_LOG = os.path.join(FINANCIAL_DATA_OUTPUT, 'pipeline_runs.log')
+
+
+def _run_backend(script, label, ok_msg):
+    """Runs one backend script in a subprocess (so a segfault can't take the
+    dashboard down) and appends its printed output to output/pipeline_runs.log,
+    which the Run Log tab displays."""
+    started = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     try:
         result = subprocess.run(
-            [sys.executable, "-X", "faulthandler", "portfolio_backend.py"],
-            capture_output=True,
-            text=True,
-            check=True
+            [sys.executable, "-X", "faulthandler", script],
+            capture_output=True, text=True,
         )
-        return True, "Portfolio analytics pipeline finished successfully!"
-    except subprocess.CalledProcessError as e:
-        # Check specifically for Segmentation Fault exit codes (Unix/Linux/Mac)
-        if e.returncode in [-11, 139]:
-            return False, f"🚨 **SEGMENTATION FAULT DETECTED IN BACKEND** 🚨\n\nStack Trace:\n{e.stderr}"
-        
-        error_msg = e.stderr if e.stderr else e.stdout
-        return False, f"Portfolio Pipeline process disrupted:\n{error_msg}"
     except Exception as e:
-        return False, f"Portfolio Pipeline process disrupted: {e}"
+        return False, f"{label} process disrupted: {e}"
+
+    output = (result.stdout or '').strip()
+    try:
+        with open(PIPELINE_RUN_LOG, 'a') as f:
+            f.write(f"===== {started}  {script}  (exit {result.returncode})\n")
+            f.write(output + "\n")
+            if result.returncode != 0 and result.stderr:
+                f.write("--- stderr ---\n" + result.stderr.strip() + "\n")
+            f.write("\n")
+    except OSError:
+        pass
+
+    if result.returncode == 0:
+        return True, ok_msg
+    if result.returncode in [-11, 139]:
+        return False, f"🚨 **SEGMENTATION FAULT DETECTED IN BACKEND** 🚨\n\nStack Trace:\n{result.stderr}"
+    error_msg = result.stderr if result.stderr else result.stdout
+    return False, f"{label} process disrupted (Code {result.returncode}):\n{error_msg}"
+
+
+def trigger_portfolio_pipeline():
+    return _run_backend("portfolio_backend.py", "Portfolio",
+                        "Portfolio analytics pipeline finished successfully!")
+
 
 def trigger_expense_pipeline():
-    """Runs the expense/budget spreadsheet aggregation backend."""
-    try:
-        result = subprocess.run(
-            [sys.executable, "-X", "faulthandler", "expense_budget_backend.py"],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        return True, "Expense aggregation pipeline finished successfully!"
-    except subprocess.CalledProcessError as e:
-        if e.returncode in [-11, 139]:
-            return False, f"🚨 **SEGMENTATION FAULT DETECTED IN BACKEND** 🚨\n\nStack Trace:\n{e.stderr}"
+    return _run_backend("expense_budget_backend.py", "Expense/Budget",
+                        "Expense aggregation pipeline finished successfully!")
 
-        error_msg = e.stderr if e.stderr else e.stdout
-        return False, f"Expense Pipeline process disrupted (Code {e.returncode}):\n{error_msg}"
-    except Exception as e:
-        return False, f"Expense Pipeline process disrupted: {e}"
 
 def trigger_portfolio_history_pipeline():
-    """Runs the multi-year portfolio history backend (Ending Value/Cash Flow/Gain/Return),
-    recomputing only the current year's column."""
-    try:
-        result = subprocess.run(
-            [sys.executable, "-X", "faulthandler", "portfolio_history_backend.py"],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        return True, "Multi-year portfolio history updated successfully!"
-    except subprocess.CalledProcessError as e:
-        if e.returncode in [-11, 139]:
-            return False, f"🚨 **SEGMENTATION FAULT DETECTED IN BACKEND** 🚨\n\nStack Trace:\n{e.stderr}"
-
-        error_msg = e.stderr if e.stderr else e.stdout
-        return False, f"Portfolio History Pipeline process disrupted:\n{error_msg}"
-    except Exception as e:
-        return False, f"Portfolio History Pipeline process disrupted: {e}"
+    """Recomputes only the current year's column of the multi-year history."""
+    return _run_backend("portfolio_history_backend.py", "Portfolio History",
+                        "Multi-year portfolio history updated successfully!")
 
 
 def trigger_schwab_sync():
-    """Runs the Schwab API positions/income sync (writes into financial_data/input/,
-    then the normal portfolio pipeline picks it up on its next run)."""
-    try:
-        result = subprocess.run(
-            [sys.executable, "-X", "faulthandler", "schwab_sync_backend.py"],
-            capture_output=True,
-            text=True,
-            check=True
-        )
-        return True, "Schwab API sync finished successfully!"
-    except subprocess.CalledProcessError as e:
-        if e.returncode in [-11, 139]:
-            return False, f"🚨 **SEGMENTATION FAULT DETECTED IN BACKEND** 🚨\n\nStack Trace:\n{e.stderr}"
-
-        error_msg = e.stderr if e.stderr else e.stdout
-        return False, f"Schwab sync process disrupted:\n{error_msg}"
-    except Exception as e:
-        return False, f"Schwab sync process disrupted: {e}"
+    """Pulls Schwab positions into financial_data/input/; the portfolio
+    pipeline picks the file up on its next run."""
+    return _run_backend("schwab_sync_backend.py", "Schwab Sync",
+                        "Schwab API sync finished successfully!")
 
 
 def trigger_schwab_cron_driver():
@@ -612,6 +589,7 @@ with st.sidebar:
                 st.success(f"{name}: {msg}")
             else:
                 st.error(f"{name}: {msg}")
+    st.caption("Each run's details (files used, per-account totals) are in the 📜 Run Log tab.")
 
     st.markdown("---")
 
@@ -648,7 +626,8 @@ with st.sidebar:
     st.caption("Click the buttons above to manually sync your data.")
 
 # Main multi-tab UI
-tab_inv, tab_exp, tab_schwab = st.tabs(["💼 Investment Portfolio", "📊 Cash Flow & Expense", "🤖 Schwab Automation"])
+tab_inv, tab_exp, tab_schwab, tab_log = st.tabs(
+    ["💼 Investment Portfolio", "📊 Cash Flow & Expense", "🤖 Schwab Automation", "📜 Run Log"])
 
 
 # STREAMING_CHUNK: Formatting and displaying the Investment allocation tab...
@@ -1291,3 +1270,41 @@ with tab_schwab:
             f"Sweep symbol: {schwab_cfg['sweep_symbol']}"
         )
         st.caption("Installing the actual cron job is a separate, manual go-live step -- not controlled from this dashboard.")
+
+
+# ==========================================
+# TAB 4: RUN LOG (what each pipeline run read and produced)
+# ==========================================
+def load_pipeline_runs():
+    """Parses output/pipeline_runs.log into [(header, body)], newest first."""
+    if not os.path.exists(PIPELINE_RUN_LOG):
+        return []
+    with open(PIPELINE_RUN_LOG, 'r') as f:
+        text = f.read()
+    runs = []
+    for chunk in text.split('===== ')[1:]:
+        header, _, body = chunk.partition('\n')
+        runs.append((header.strip(), body.strip()))
+    return runs[::-1]
+
+
+with tab_log:
+    st.subheader("📜 Pipeline Run Log")
+    st.caption(f"Every sync button run, newest first: which input files it used and what it produced. "
+               f"Full history: {PIPELINE_RUN_LOG}")
+    runs = load_pipeline_runs()
+    if not runs:
+        st.info("No runs logged yet. Use a sync button in the sidebar.")
+    else:
+        scripts = sorted({h.split()[2] for h, _ in runs if len(h.split()) > 2})
+        lcol1, lcol2 = st.columns([2, 1])
+        with lcol1:
+            picked = st.multiselect("Show", scripts, default=scripts)
+        with lcol2:
+            limit = st.number_input("Most recent runs", min_value=1, max_value=200, value=10)
+        shown = [(h, b) for h, b in runs if len(h.split()) > 2 and h.split()[2] in picked][:int(limit)]
+        for i, (header, body) in enumerate(shown):
+            failed = '(exit 0)' not in header
+            label = ("❌ " if failed else "✅ ") + header
+            with st.expander(label, expanded=(i == 0)):
+                st.code(body or "(no output)", language=None)
